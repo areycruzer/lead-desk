@@ -71,6 +71,7 @@ References include [SQLite UPSERT](https://www.sqlite.org/lang_upsert.html), [un
 
 ## Verification and demo
 
+- The [regression baseline workflow](https://github.com/areycruzer/lead-desk/actions/workflows/regression-baseline.yml) runs the same six named tests on the pinned starter and the repaired app. Its run summary shows the original assertion values and confirms that all six cases pass after the repairs.
 - From a clean archive, `npm ci`, `npm run seed`, `npm run migrate` and `npm run build` succeeded. The second migration run reported nothing to apply.
 - All 24 tests passed on Node 22.23.5, 24.23.0 and 26.14.0. Node 26 also passed under UTC, Asia/Kolkata and America/Los_Angeles. The quoted test glob preserves test discovery on the supported Node 22 and 24 versions.
 - In Chrome I loaded the dashboard, triggered yesterday's digest, submitted an enquiry, checked that the count incremented, opened the new lead, added a note, read a seeded note and switched between Asha, Ravi, Meera and Kabir. The local outbox contained separate summary and thank-you entries.

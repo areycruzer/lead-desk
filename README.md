@@ -35,6 +35,10 @@ Use `npm ci` for a clean install from the lockfile. Run `npm run build` to build
 the build and the full test suite on Node.js 22 and 24. Each job tests in UTC and
 Asia/Kolkata to check that the same business day is used across runtime time zones.
 
+The [regression baseline workflow](https://github.com/areycruzer/lead-desk/actions/workflows/regression-baseline.yml)
+runs one test per incident on the original starter and the repaired app. Open a
+run's summary to see the six expected assertion failures and the six passes.
+
 ### Regression tests by incident
 
 | Incident | Regression test |

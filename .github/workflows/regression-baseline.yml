@@ -1,0 +1,42 @@
+name: Regression baseline proof
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/regression-baseline.yml
+      - scripts/verify-baseline.mjs
+      - server/**
+      - test/**
+      - package*.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Six regressions on the starter and repaired app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      STARTER_SHA: 5f0bd3d75225d28dbc6fd7412c431ce34c3d5b63
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Prepare independent checkouts with the same regression tests
+        run: |
+          starter="$RUNNER_TEMP/lead-desk-starter"
+          mkdir -p "$starter"
+          git archive "$STARTER_SHA" | tar -x -C "$starter"
+          cp -R test/. "$starter/test/"
+          npm ci --prefix "$starter"
+          npm ci
+      - name: Verify the expected failures and repaired passes
+        run: node scripts/verify-baseline.mjs "$RUNNER_TEMP/lead-desk-starter"
