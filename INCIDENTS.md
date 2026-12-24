@@ -56,6 +56,8 @@ References include [SQLite SELECT](https://www.sqlite.org/lang_select.html) and 
 
 **Evidence.** `test/duplicates.test.js` checks separate connections, reopening the database, conflicting payloads, distinct and absent keys, and a failing mailer. `test/migrations.test.js` exercises the upgrade with historical duplicates and checks the linked notes and foreign keys. See `38b120f`.
 
+I also held a write transaction open in one local Node process while a second process tried to claim the same key. Previously SQLite returned a lock error immediately. File-backed connections now wait up to five seconds for transient writer locks. In the two-process check, the second insert waited for the first commit and took the replay path with one lead in the database.
+
 A provider failure after the insert leaves the enquiry saved. The first HTTP request reports the error and a replay returns the saved lead without reattempting the email. This avoids a duplicate send when delivery status is uncertain. Reliable recovery of missing external mail would require durable delivery tracking and provider deduplication.
 
 References include [SQLite UPSERT](https://www.sqlite.org/lang_upsert.html), [unique indexes](https://www.sqlite.org/lang_createindex.html#unique_indexes) and [AWS transactional outbox guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
