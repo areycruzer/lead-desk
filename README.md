@@ -29,9 +29,14 @@ Run the tests:
 npm test
 ```
 
+Use `npm ci` for a clean install from the lockfile. Run `npm run build` to build the web app.
+The [incident report](INCIDENTS.md) describes the repairs and how to reproduce the checks.
+
 ## Using the app
 
 There is no login screen. Pick a user from the "Signed in as" menu at the top; the web app sends that user's id in the `x-user-id` header.
+The selector simulates identity for the assessment. Admins see all leads, managers
+see their team's leads, and members see their own team's unassigned leads and those assigned to them.
 
 | User | Role | Team |
 |---|---|---|
@@ -69,11 +74,15 @@ test/                 tests (node:test)
 
 Add a new numbered file to `server/migrations/`. The runner records each applied file in `schema_migrations` and never runs it again, so a migration that has already run in production must not be edited.
 
+Run `npm run migrate` to upgrade an existing database. The API startup also applies pending
+migrations. To try seed data with a separate database, set the same `DB_PATH` for both the
+seed command and the API.
+
 ## Production
 
-- The API runs on AWS Lambda in the Mumbai region (ap-south-1), so the server clock is in IST.
+- The API runs on AWS Lambda in Mumbai (ap-south-1). The digest and dashboard use IST calendar days regardless of the runtime's time zone.
 - Lambda runs several copies of the API at the same time and routes each request to any of them. Copies that sit idle are frozen and later shut down.
 - The database is a hosted SQLite service. Every query is a network round trip of about 10 ms.
 - A scheduler calls `POST /api/internal/digest` every day at 9:00 AM IST.
 - The enquiry form is embedded on several client websites. Mobile users on slow connections often tap Send more than once.
-- Migrations `001` to `003` have all been applied in production.
+- The original deployment had already applied migrations `001` to `003`. This repair upgrades them with forward migrations.
