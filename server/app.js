@@ -3,6 +3,7 @@ import { createMailer } from './lib/mailer.js';
 import { leadScope } from './lib/access.js';
 import { runDigest } from './lib/digest.js';
 import { istDateString, istDayWindow } from './lib/ist.js';
+import { saveEnquiry } from './lib/enquiries.js';
 
 const TEAMS = ['sales', 'accounts'];
 
@@ -39,7 +40,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   });
 
   // Public enquiry form.
-  app.post('/api/leads', async (req, res) => {
+  app.post('/api/leads', (req, res) => {
     const { name, email, phone, message, team, submission_id } = req.body ?? {};
     if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.includes('@')
         || typeof message !== 'string' || !message.trim()) {
@@ -56,29 +57,10 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
       team: TEAMS.includes(team) ? team : 'sales',
     };
 
-    const created = db.prepare(`
-      INSERT INTO leads (name, email, phone, message, team, submission_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(submission_id) DO NOTHING
-      RETURNING id
-    `).get(enquiry.name, enquiry.email, enquiry.phone, enquiry.message, enquiry.team,
-      submission_id ?? null, clock().toISOString());
-    if (!created) {
-      const original = db.prepare('SELECT id, name, email, phone, message, team FROM leads WHERE submission_id = ?')
-        .get(submission_id);
-      if (Object.keys(enquiry).some((field) => enquiry[field] !== original[field])) {
-        return res.status(409).json({ error: 'Submission ID is already in use for a different enquiry' });
-      }
-      return res.json({ id: original.id });
-    }
-
-    // The committed insert is the claim. Only its winner attempts delivery.
-    await mailer.send({
-      to: enquiry.email,
-      subject: 'Thanks for your enquiry',
-      body: `Hi ${enquiry.name}, thanks for getting in touch. Our ${enquiry.team} team will reply shortly.`,
+    const { status, body } = saveEnquiry(db, {
+      enquiry, submissionId: submission_id ?? null, createdAt: clock().toISOString(),
     });
-    res.status(201).json({ id: created.id });
+    return res.status(status).json(body);
   });
 
   app.get('/api/stats', (req, res) => {
@@ -109,7 +91,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     const lead = req.lead;
     const notes = db
       .prepare(
-        `SELECT notes.id, notes.content AS text, notes.created_at, users.name AS author
+        `SELECT notes.id, COALESCE(notes.content, notes.body) AS text, notes.created_at, users.name AS author
          FROM notes JOIN users ON users.id = notes.author_id
          WHERE notes.lead_id = ? ORDER BY notes.created_at`,
       )

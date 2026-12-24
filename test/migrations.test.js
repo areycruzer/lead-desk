@@ -38,6 +38,13 @@ test('new migration backfills notes that existed before the content column', asy
     assert.deepEqual(res.body.notes.map(({ text }) => text), ['Existing note', 'Edited wording']);
     assert.deepEqual(migrate(db, migrationsDir), []);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notes WHERE content IS NULL').get().n, 0);
+
+    db.prepare(`INSERT INTO notes (lead_id, author_id, body, created_at)
+      VALUES (1, 1, 'Legacy writer during rollout', '2099-01-02T00:00:00.000Z')`).run();
+    const duringRollout = await server.request('/api/leads/1', { userId: 1 });
+    assert.deepEqual(duringRollout.body.notes.map(({ text }) => text), [
+      'Existing note', 'Edited wording', 'Legacy writer during rollout',
+    ]);
   } finally {
     if (server) await server.close();
     db.close();

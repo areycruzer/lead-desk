@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../server/db.js';
-import { createMailer } from '../server/lib/mailer.js';
 import { startTestServer } from './helpers.js';
 
 const enquiry = {
@@ -18,55 +17,27 @@ test('overlapping requests on separate database connections share one lead and o
   const dir = mkdtempSync(join(tmpdir(), 'lead-desk-replay-'));
   const dbPath = join(dir, 'replay.db');
   const db = openDb(dbPath);
-  const sendStarted = Promise.withResolvers();
-  const allowSend = Promise.withResolvers();
-  const mailer = createMailer(db, { delayMs: 0 });
-  const first = await startTestServer({
-    db,
-    mailer: {
-      async send(message) {
-        sendStarted.resolve();
-        await allowSend.promise;
-        await mailer.send(message);
-      },
-    },
-  });
-  let secondDb;
-  let second;
-  let firstResponse;
+  const first = await startTestServer({ db });
+  const secondDb = openDb(dbPath);
+  const second = await startTestServer({ db: secondDb });
   t.after(async () => {
-    await first.close();
-    if (second) await second.close();
+    await Promise.all([first.close(), second.close()]);
     db.close();
-    if (secondDb) secondDb.close();
+    secondDb.close();
     rmSync(dir, { recursive: true, force: true });
   });
   const options = { method: 'POST', body: enquiry };
-  const pending = first.request('/api/leads', options);
-  try {
-    // A response before mail indicates the winner never attempted the send.
-    await Promise.race([sendStarted.promise, pending.then(() => assert.fail('send was never attempted'))]);
-    secondDb = openDb(dbPath);
-    second = await startTestServer({ db: secondDb });
-    const replay = await second.request('/api/leads', options);
-    assert.equal(replay.status, 200);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 0);
-    firstResponse = replay;
-  } finally {
-    allowSend.resolve();
-    const created = await pending;
-    if (firstResponse) {
-      assert.equal(created.status, 201);
-      assert.deepEqual(firstResponse.body, created.body);
-    }
-  }
+  const responses = await Promise.all([first.request('/api/leads', options), second.request('/api/leads', options)]);
+  const [replay, created] = responses.sort((a, b) => a.status - b.status);
+  assert.deepEqual(responses.map(({ status }) => status), [200, 201]);
+  assert.deepEqual(replay.body, created.body);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 1);
 
   const reopenedDb = openDb(dbPath);
   const restarted = await startTestServer({ db: reopenedDb });
   try {
-    assert.deepEqual(await restarted.request('/api/leads', options), firstResponse);
+    assert.deepEqual(await restarted.request('/api/leads', options), replay);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 1);
   } finally {
     await restarted.close();
@@ -102,24 +73,23 @@ test('missing and null keys are independent submissions', async (t) => {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 2);
 });
 
-test('a failed thank-you leaves an accepted lead and a replay does not resend', async (t) => {
-  let attempts = 0;
-  const { db, request, close } = await startTestServer({
-    mailer: {
-      async send() {
-        attempts += 1;
-        throw new Error('Simulated mailer failure');
-      },
-    },
-  });
+test('an outbox write failure rolls back the lead and a retry queues exactly one thank-you', async (t) => {
+  const { db, request, close } = await startTestServer();
   t.after(async () => { await close(); db.close(); });
   const options = { method: 'POST', body: enquiry };
+  db.exec(`CREATE TRIGGER reject_outbox BEFORE INSERT ON outbox
+    BEGIN SELECT RAISE(ABORT, 'test outbox failure'); END`);
   assert.equal((await request('/api/leads', options)).status, 500);
-  const { id } = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(enquiry.submission_id);
-  assert.deepEqual(await request('/api/leads', options), { status: 200, body: { id } });
-  assert.equal(attempts, 1);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 0);
+  db.exec('DROP TRIGGER reject_outbox');
+
+  const accepted = await request('/api/leads', options);
+  assert.equal(accepted.status, 201);
+  assert.deepEqual(await request('/api/leads', options), { status: 200, body: accepted.body });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 1);
+  assert.deepEqual(db.prepare('SELECT to_addr, subject FROM outbox').all().map(Object.values),
+    [[enquiry.email, 'Thanks for your enquiry']]);
 });
 
 test('different submission ids still create separate leads and emails', async () => {

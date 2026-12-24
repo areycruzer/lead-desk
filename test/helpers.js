@@ -3,10 +3,10 @@ import { createApp } from '../server/app.js';
 import { createMailer } from '../server/lib/mailer.js';
 
 // Starts the API on a random port with an isolated database by default.
-export async function startTestServer({ clock, db: providedDb, mailer } = {}) {
+export async function startTestServer({ clock, db: providedDb } = {}) {
   const db = providedDb ?? openDb(':memory:');
   migrate(db);
-  const app = createApp({ db, mailer: mailer ?? createMailer(db, { delayMs: 5 }), clock });
+  const app = createApp({ db, mailer: createMailer(db, { delayMs: 5 }), clock });
   app.set('env', 'test');
   const server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));

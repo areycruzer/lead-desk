@@ -30,7 +30,19 @@ npm test
 ```
 
 Use `npm ci` for a clean install from the lockfile. Run `npm run build` to build the web app.
-The [incident report](INCIDENTS.md) describes the repairs and how to reproduce the checks.
+
+### Regression tests by incident
+
+| Incident | Regression test |
+|---|---|
+| Overnight leads missing from the digest | [Digest date boundaries](test/digest.test.js) |
+| Dashboard count resets | [Persistent daily count](test/stats.test.js) |
+| Slow leads list | [Database query count](test/lead-list.test.js) |
+| Cross-team lead access | [List, detail, and note permissions](test/access.test.js) |
+| Blank notes | [Migration and mixed-version note writes](test/migrations.test.js) |
+| Duplicate enquiries or thank-yous | [Replay and outbox rollback](test/duplicates.test.js) |
+
+See the [incident report](INCIDENTS.md) for the causes and verification results.
 
 ## Using the app
 
@@ -47,6 +59,8 @@ see their team's leads, and members see their own team's unassigned leads and th
 | Neha Iyer | member | accounts |
 
 The "Enquiry form" page is the same form that is embedded on client websites.
+It disables repeat submissions while a request is in progress. The API saves the
+new lead and its thank-you message in one local database transaction.
 
 Emails are not really sent. They are written to the `outbox` table, so you can see them with any SQLite viewer or with:
 

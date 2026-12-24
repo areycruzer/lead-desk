@@ -1,6 +1,6 @@
 # Lead Desk incident report
 
-I reproduced the bugs against the starter at `5f0bd3d` and verified the fixes against the same tests. To check the starter, I copied the final `test/` files and helpers into an isolated archive of the original commit, installed the locked dependencies, and ran `TZ=UTC node --test "test/**/*.test.js"`. The starter passed 8 of 22 tests. The repaired code passed all 22.
+I reproduced the six original bugs against the starter at `5f0bd3d`. To check the starter, I copied the initial regression suite and helpers into an isolated archive of that commit, installed the locked dependencies, and ran `TZ=UTC node --test "test/**/*.test.js"`. The starter passed 8 of 22 tests. The first submission passed all 22. The follow-up checks below also cover leap day, an older notes writer during rollout, and retry after an outbox write fails.
 
 ## 1. The morning digest missed overnight leads
 
@@ -9,6 +9,7 @@ I reproduced the bugs against the starter at `5f0bd3d` and verified the fixes ag
 **Cause and fix.** The start was parsed without an offset, so it used the runtime's local time. The end already specified IST. On a UTC process this dropped the first five hours and thirty minutes of the IST day. `server/lib/ist.js` builds explicit India calendar boundaries. `server/lib/digest.js` queries canonical UTC timestamps from midnight inclusive to the next midnight exclusive. The same helper supports the dashboard.
 
 **Evidence.** `test/digest.test.js` returned 2 leads instead of 4 on the starter. After `f8b24b0`, it returns 4 in the expected order and writes the corresponding summary. A separate year rollover test checks an empty December 31 digest.
+Consecutive summaries across February 29 and March 1 also contain each lead exactly once.
 
 References include [AWS Lambda environment variables](https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html) and [ECMAScript Date.parse](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.parse).
 
@@ -48,23 +49,28 @@ References include [SQLite SELECT](https://www.sqlite.org/lang_select.html) and 
 
 **Evidence.** `test/migrations.test.js` gets `[null, 'Edited wording']` on the starter, and `['Existing note', 'Edited wording']` after the fix. Re-running migrations applies nothing. A separate test starts with the real seed script and reads seeded and newly written note text through the API. See `9c45af8`.
 
+During a mixed-version upgrade, an older writer can still insert a note with only
+`body` after the migration has run. The detail route falls back to `body` only
+when `content` is null. The rollout regression covers that case and preserves the edited text on other notes.
+
 ## 6. One enquiry could create two leads and two thank-yous
 
 **Reproduction.** I overlapped requests with the same submission ID while the first email attempt was pending. With the starter, the second request returned 201 and the pair produced two leads and two thank-yous.
 
-**Cause and fix.** The form supplied a reusable submission ID, but the API sent mail and inserted on every request. Migration `006` archives the duplicate historical keys before adding SQLite uniqueness. It preserves all lead IDs and notes and uses the lowest lead ID as the canonical replay target. The API inserts before attempting delivery. The insert winner returns 201 and attempts one send. An identical replay returns the original ID with 200. An incompatible payload returns 409. Missing and null IDs remain independent submissions.
+**Cause and fix.** The form supplied a reusable submission ID, but the API sent mail and inserted on every request. Migration `006` archives the duplicate historical keys before adding SQLite uniqueness. It preserves all lead IDs and notes and uses the lowest lead ID as the canonical replay target. The API now commits a new lead and its thank-you outbox row together. An identical replay returns the original ID with 200 and adds no outbox row. An incompatible payload returns 409. Missing and null IDs remain independent submissions. The form also prevents repeat submission while the request is pending.
 
-**Evidence.** `test/duplicates.test.js` checks separate connections, reopening the database, conflicting payloads, distinct and absent keys, and a failing mailer. `test/migrations.test.js` exercises the upgrade with historical duplicates and checks the linked notes and foreign keys. See `38b120f`.
+**Evidence.** `test/duplicates.test.js` checks separate connections, reopening the database, conflicting payloads, distinct and absent keys, and a rejected outbox insert. On the first submitted version, that failure left a lead without an outbox row. Now both writes roll back. A retry with the same key creates one lead and one outbox row. `test/migrations.test.js` exercises the upgrade with historical duplicates and checks the linked notes and foreign keys.
 
 I also held a write transaction open in one local Node process while a second process tried to claim the same key. Previously SQLite returned a lock error immediately. File-backed connections now wait up to five seconds for transient writer locks. In the two-process check, the second insert waited for the first commit and took the replay path with one lead in the database.
 
-A provider failure after the insert leaves the enquiry saved. The first HTTP request reports the error and a replay returns the saved lead without reattempting the email. This avoids a duplicate send when delivery status is uncertain. Reliable recovery of missing external mail would require durable delivery tracking and provider deduplication.
+The atomic guarantee covers the local outbox. If a real provider is connected, a separate sender would consume committed outbox rows and handle delivery retries.
 
 References include [SQLite UPSERT](https://www.sqlite.org/lang_upsert.html), [unique indexes](https://www.sqlite.org/lang_createindex.html#unique_indexes) and [AWS transactional outbox guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
 ## Verification and demo
 
 - From a clean archive, `npm ci`, `npm run seed`, `npm run migrate` and `npm run build` succeeded. The second migration run reported nothing to apply.
-- `npm test` passed all 22 tests on Node 22.23.5, 24.23.0 and 26.14.0. On Node 26.14.0 all 22 also passed with each of `TZ=UTC`, `TZ=Asia/Kolkata` and `TZ=America/Los_Angeles`. Quoting the test file glob fixes test discovery on the tested Node 22 and 24 versions.
+- All 23 updated tests passed on Node 22.23.5, 24.23.0 and 26.14.0 from a clean install. Node 26 also passed under UTC, Asia/Kolkata and America/Los_Angeles. Quoting the test file glob fixes test discovery on the tested Node 22 and 24 versions.
 - In Chrome I loaded the dashboard, triggered yesterday's digest, submitted an enquiry, checked that the count incremented, opened the new lead, added a note, read a seeded note and switched between Asha, Ravi, Meera and Kabir. The local outbox contained separate summary and thank-you entries.
+- In a separate Chrome check, the form blocked a second submission while the first request was pending. After an outbox write failure it retained input, accepted a retry, and produced one lead and one local thank-you.
 - To repeat the walkthrough, follow the [README](README.md), start both servers, and visit `http://localhost:5173`. Switch to Meera to see accounts leads, Ravi to see sales leads and Asha to see both. Open a lead to check note text. Use the Enquiry form and the dashboard digest button to create two different kinds of outbox records.

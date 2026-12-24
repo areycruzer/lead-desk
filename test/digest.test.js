@@ -52,3 +52,18 @@ test('the first morning of the year can send an empty digest for December 31', a
   });
   assert.equal(db.prepare('SELECT body FROM outbox').get().body, 'No new leads on 2025-12-31.');
 });
+
+test('leap day and the following day appear in consecutive IST digests exactly once', async (t) => {
+  const db = openDb();
+  t.after(() => db.close());
+  migrate(db);
+  addLead(db, 'Leap midnight', '2028-02-28T18:30:00.000Z');
+  addLead(db, 'March midnight', '2028-02-29T18:30:00.000Z');
+  const mailer = createMailer(db, { delayMs: 0 });
+  const marchFirst = await runDigest(db, mailer, new Date('2028-03-01T03:30:00.000Z'));
+  const marchSecond = await runDigest(db, mailer, new Date('2028-03-02T03:30:00.000Z'));
+  assert.equal(marchFirst.date, '2028-02-29');
+  assert.deepEqual(marchFirst.leads.map(({ name }) => name), ['Leap midnight']);
+  assert.equal(marchSecond.date, '2028-03-01');
+  assert.deepEqual(marchSecond.leads.map(({ name }) => name), ['March midnight']);
+});
