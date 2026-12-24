@@ -43,8 +43,6 @@ test('stats are consistent across app instances sharing a database', async () =>
       body: { name: 'Test Person', email: 'test@mail.example', message: 'Hello' },
     });
     assert.equal(created.status, 201);
-    db.prepare('UPDATE leads SET created_at = ? WHERE id = ?').run('2026-01-15T00:00:00.000Z', created.body.id);
-
     const firstStats = await first.request('/api/stats');
     const secondStats = await second.request('/api/stats');
     assert.deepEqual(firstStats.body, { leadsToday: 1 });

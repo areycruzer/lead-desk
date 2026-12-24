@@ -41,22 +41,44 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   // Public enquiry form.
   app.post('/api/leads', async (req, res) => {
     const { name, email, phone, message, team, submission_id } = req.body ?? {};
-    if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
+    if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.includes('@')
+        || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'Name, a valid email and a message are required' });
     }
-    const leadTeam = TEAMS.includes(team) ? team : 'sales';
+    if (phone != null && typeof phone !== 'string') {
+      return res.status(400).json({ error: 'Phone must be a string' });
+    }
+    if (submission_id != null && (typeof submission_id !== 'string' || !submission_id.trim())) {
+      return res.status(400).json({ error: 'Submission ID must be a nonblank string' });
+    }
+    const enquiry = {
+      name: name.trim(), email: email.trim(), phone: phone ?? null, message: message.trim(),
+      team: TEAMS.includes(team) ? team : 'sales',
+    };
 
+    const created = db.prepare(`
+      INSERT INTO leads (name, email, phone, message, team, submission_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(submission_id) DO NOTHING
+      RETURNING id
+    `).get(enquiry.name, enquiry.email, enquiry.phone, enquiry.message, enquiry.team,
+      submission_id ?? null, clock().toISOString());
+    if (!created) {
+      const original = db.prepare('SELECT id, name, email, phone, message, team FROM leads WHERE submission_id = ?')
+        .get(submission_id);
+      if (Object.keys(enquiry).some((field) => enquiry[field] !== original[field])) {
+        return res.status(409).json({ error: 'Submission ID is already in use for a different enquiry' });
+      }
+      return res.json({ id: original.id });
+    }
+
+    // The committed insert is the claim. Only its winner attempts delivery.
     await mailer.send({
-      to: email,
+      to: enquiry.email,
       subject: 'Thanks for your enquiry',
-      body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
+      body: `Hi ${enquiry.name}, thanks for getting in touch. Our ${enquiry.team} team will reply shortly.`,
     });
-
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
-
-    res.status(201).json({ id: Number(result.lastInsertRowid) });
+    res.status(201).json({ id: created.id });
   });
 
   app.get('/api/stats', (req, res) => {

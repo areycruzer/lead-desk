@@ -71,3 +71,35 @@ test('fresh seed and new notes store displayable content', async (t) => {
   assert.ok(detail.body.notes.some(({ text }) => text === seeded.body));
   assert.ok(detail.body.notes.some(({ id, text }) => id === note.body.id && text === 'New follow-up'));
 });
+
+test('repeated historical keys are archived without deleting leads or their notes', async (t) => {
+  const db = openDb();
+  let server;
+  t.after(async () => {
+    if (server) await server.close();
+    db.close();
+  });
+  db.exec('CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+  for (const file of ['001_init.sql', '002_notes.sql', '003_notes_content.sql']) applyLegacyMigration(db, file);
+  addUser(db, { id: 1, role: 'admin', team: 'sales' });
+  const lead = db.prepare(`INSERT INTO leads (id, name, email, message, submission_id)
+    VALUES (?, 'Lead', 'lead@test.example', 'Hello', ?)`);
+  lead.run(1, 'duplicate');
+  lead.run(2, 'duplicate');
+  lead.run(3, null);
+  lead.run(4, null);
+  db.exec("INSERT INTO notes (lead_id, author_id, body) VALUES (2, 1, 'Preserved note')");
+  server = await startTestServer({ db });
+  assert.deepEqual(db.prepare('SELECT id, submission_id FROM leads ORDER BY id').all().map(Object.values),
+    [[1, 'duplicate'], [2, null], [3, null], [4, null]]);
+  assert.deepEqual(db.prepare('SELECT lead_id, submission_id FROM archived_submission_ids').all().map(Object.values),
+    [[2, 'duplicate']]);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  const replay = await server.request('/api/leads', {
+    method: 'POST', body: { name: 'Lead', email: 'lead@test.example', message: 'Hello', submission_id: 'duplicate' },
+  });
+  assert.deepEqual(replay, { status: 200, body: { id: 1 } });
+  const detail = await server.request('/api/leads/2', { userId: 1 });
+  assert.deepEqual(detail.body.notes.map(({ text }) => text), ['Preserved note']);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 0);
+});
