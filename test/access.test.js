@@ -59,3 +59,42 @@ test('admin retains access to leads in every team', async () => {
     db.close();
   }
 });
+
+test('list, detail and note routes agree on team and ownership scope', async (t) => {
+  const server = await startTestServer();
+  const { db, request } = server;
+  t.after(async () => {
+    await server.close();
+    db.close();
+  });
+  addUser(db, { id: 1, role: 'manager', team: 'sales' });
+  addUser(db, { id: 2, role: 'manager', team: 'accounts' });
+  addUser(db, { id: 3, role: 'member', team: 'sales' });
+  addUser(db, { id: 4, role: 'member', team: 'accounts' });
+  addUser(db, { id: 5, role: 'admin', team: 'sales' });
+
+  const lead = db.prepare(`INSERT INTO leads (id, name, email, message, team, owner_id)
+    VALUES (?, 'Lead', 'lead@test.example', 'Hello', ?, ?)`);
+  lead.run(10, 'sales', 3);
+  lead.run(20, 'sales', 1);
+  lead.run(30, 'sales', null);
+  lead.run(40, 'accounts', null);
+
+  for (const [userId, allowed] of [[1, [10, 20, 30]], [2, [40]], [3, [10, 30]], [4, [40]], [5, [10, 20, 30, 40]]]) {
+    const list = await request('/api/leads', { userId });
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.map((row) => row.id).sort((a, b) => a - b), allowed);
+    for (const id of [10, 20, 30, 40, 999]) {
+      const visible = allowed.includes(id);
+      assert.equal((await request(`/api/leads/${id}`, { userId })).status, visible ? 200 : 404);
+      const note = await request(`/api/leads/${id}/notes`, {
+        method: 'POST', userId, body: { text: 'Follow-up' },
+      });
+      assert.equal(note.status, visible ? 201 : 404);
+    }
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notes').get().n, 11);
+  assert.equal((await request('/api/leads')).status, 401);
+  assert.equal((await request('/api/leads/10')).status, 401);
+  assert.equal((await request('/api/leads/10/notes', { method: 'POST', body: { text: 'No' } })).status, 401);
+});

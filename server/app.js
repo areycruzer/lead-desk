@@ -23,6 +23,15 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     next();
   }
 
+  function requireLead(req, res, next) {
+    const { where, params } = leadScope(req.user);
+    const lead = db.prepare(`SELECT * FROM leads WHERE leads.id = ? AND (${where})`)
+      .get(Number(req.params.id), ...params);
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    req.lead = lead;
+    next();
+  }
+
   app.get('/api/health', (req, res) => res.json({ ok: true }));
 
   app.get('/api/users', (req, res) => {
@@ -73,10 +82,8 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     res.json(rows);
   });
 
-  app.get('/api/leads/:id', requireUser, (req, res) => {
-    const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(Number(req.params.id));
-    if (!lead) return res.status(404).json({ error: 'Lead not found' });
-
+  app.get('/api/leads/:id', requireUser, requireLead, (req, res) => {
+    const lead = req.lead;
     const notes = db
       .prepare(
         `SELECT notes.id, notes.content AS text, notes.created_at, users.name AS author
@@ -88,15 +95,13 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     res.json({ ...lead, notes });
   });
 
-  app.post('/api/leads/:id/notes', requireUser, (req, res) => {
-    const text = req.body?.text?.trim();
+  app.post('/api/leads/:id/notes', requireUser, requireLead, (req, res) => {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!text) return res.status(400).json({ error: 'Note text is required' });
-    const lead = db.prepare('SELECT id FROM leads WHERE id = ?').get(Number(req.params.id));
-    if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
     const result = db
       .prepare('INSERT INTO notes (lead_id, author_id, body, content) VALUES (?, ?, ?, ?)')
-      .run(lead.id, req.user.id, text, text);
+      .run(req.lead.id, req.user.id, text, text);
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
 
