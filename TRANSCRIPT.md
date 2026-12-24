@@ -1,9 +1,5 @@
 # AI chat transcripts
 
-Pending attachment. The assignment requires full, unedited AI chats or accessible share links. Add the genuine exports or share links here before submitting.
+[Unedited Codex conversation](https://chatgpt.com/s/cx_6b2d6b25e7288191b4d8bd2ffee30110)
 
-- [ ] Research and master-prompt conversation.
-- [ ] Implementation, testing and handoff conversation. A single link covers both items if they are in the same thread.
-- [ ] Any other AI conversation used for this assignment.
-
-Check that the attached exports or links cover all work and can be opened by the reviewer.
+This conversation covers the assignment research, the implementation prompt, the six repairs, and the verification results.
