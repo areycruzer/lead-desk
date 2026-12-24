@@ -54,3 +54,18 @@ test('stats are consistent across app instances sharing a database', async () =>
     db.close();
   }
 });
+
+test('stats roll over at IST midnight while no enquiries are being submitted', async (t) => {
+  let now = new Date('2026-01-14T18:29:59.999Z');
+  const server = await startTestServer({ clock: () => now });
+  t.after(async () => {
+    await server.close();
+    server.db.close();
+  });
+  addLead(server.db, '2026-01-14T18:29:59.999Z');
+  assert.deepEqual((await server.request('/api/stats')).body, { leadsToday: 1 });
+  now = new Date('2026-01-14T18:30:00.000Z');
+  assert.deepEqual((await server.request('/api/stats')).body, { leadsToday: 0 });
+  addLead(server.db, '2026-01-14T18:30:00.000Z');
+  assert.deepEqual((await server.request('/api/stats')).body, { leadsToday: 1 });
+});
