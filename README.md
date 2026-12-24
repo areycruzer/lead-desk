@@ -31,6 +31,10 @@ npm test
 
 Use `npm ci` for a clean install from the lockfile. Run `npm run build` to build the web app.
 
+[GitHub Actions](https://github.com/areycruzer/lead-desk/actions/workflows/ci.yml) runs
+the build and the full test suite on Node.js 22 and 24. Each job tests in UTC and
+Asia/Kolkata to check that the same business day is used across runtime time zones.
+
 ### Regression tests by incident
 
 | Incident | Regression test |
