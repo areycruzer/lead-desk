@@ -53,6 +53,8 @@ During a mixed-version upgrade, an older writer can still insert a note with onl
 `body` after the migration has run. The detail route falls back to `body` only
 when `content` is null. The rollout regression covers that case and preserves the edited text on other notes.
 
+Concurrent startup also exposed a stale migration check. One instance could apply the migration after another had read the ledger, then the second would attempt the same SQL. The runner now takes the SQLite write lock and rechecks the ledger before applying each pending file. A two-connection regression reproduces the old startup error and verifies that each migration is recorded once.
+
 ## 6. One enquiry could create two leads and two thank-yous
 
 **Reproduction.** I overlapped requests with the same submission ID while the first email attempt was pending. With the starter, the second request returned 201 and the pair produced two leads and two thank-yous.
@@ -70,7 +72,7 @@ References include [SQLite UPSERT](https://www.sqlite.org/lang_upsert.html), [un
 ## Verification and demo
 
 - From a clean archive, `npm ci`, `npm run seed`, `npm run migrate` and `npm run build` succeeded. The second migration run reported nothing to apply.
-- All 23 updated tests passed on Node 22.23.5, 24.23.0 and 26.14.0 from a clean install. Node 26 also passed under UTC, Asia/Kolkata and America/Los_Angeles. Quoting the test file glob fixes test discovery on the tested Node 22 and 24 versions.
+- All 24 tests passed on Node 22.23.5, 24.23.0 and 26.14.0. Node 26 also passed under UTC, Asia/Kolkata and America/Los_Angeles. The quoted test glob preserves test discovery on the supported Node 22 and 24 versions.
 - In Chrome I loaded the dashboard, triggered yesterday's digest, submitted an enquiry, checked that the count incremented, opened the new lead, added a note, read a seeded note and switched between Asha, Ravi, Meera and Kabir. The local outbox contained separate summary and thank-you entries.
 - In a separate Chrome check, the form blocked a second submission while the first request was pending. After an outbox write failure it retained input, accepted a retry, and produced one lead and one local thank-you.
 - To repeat the walkthrough, follow the [README](README.md), start both servers, and visit `http://localhost:5173`. Switch to Meera to see accounts leads, Ravi to see sales leads and Asha to see both. Open a lead to check note text. Use the Enquiry form and the dashboard digest button to create two different kinds of outbox records.

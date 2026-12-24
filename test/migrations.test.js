@@ -15,6 +15,32 @@ function applyLegacyMigration(db, file) {
   db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(file, new Date(0).toISOString());
 }
 
+test('concurrent migration runners skip migrations committed after their initial scan', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lead-desk-upgrade-'));
+  const path = join(dir, 'shared.db');
+  const first = openDb(path);
+  const second = openDb(path);
+  t.after(() => {
+    first.close();
+    second.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Finish the second runner's upgrade just before the first begins writing.
+  const exec = first.exec.bind(first);
+  let appliedBySecond;
+  first.exec = (sql) => {
+    if (!appliedBySecond && /^BEGIN\b/.test(sql)) appliedBySecond = migrate(second);
+    return exec(sql);
+  };
+  assert.deepEqual(migrate(first), []);
+  assert.ok(appliedBySecond.includes('005_backfill_note_content.sql'));
+  assert.deepEqual(
+    first.prepare('SELECT name FROM schema_migrations ORDER BY name').all().map(({ name }) => name),
+    appliedBySecond,
+  );
+});
+
 test('new migration backfills notes that existed before the content column', async () => {
   const db = openDb(':memory:');
   db.exec('CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
